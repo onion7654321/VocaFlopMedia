@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 from uuid import uuid4
 from typing import Any
+from threading import Lock
 
 import flet as ft
 import flet_video as ftv
@@ -40,7 +41,8 @@ class VocaflopUI:
     def __init__(self, page: ft.Page):
         self.page = page
         self.settings = load_settings()
-        self.history = History()
+        self._history = None
+        self._history_lock = Lock()
         self.items: dict[str, MediaItem] = {}
         self.cancel_flags: dict[str, asyncio.Event] = {}
         self.stop_flags: dict[str, asyncio.Event] = {}
@@ -127,6 +129,9 @@ class VocaflopUI:
         self.navigation = ft.Row(spacing=8, controls=[])
         self.footer = ft.Container(padding=ft.Padding.symmetric(horizontal=25, vertical=9),
                                    content=ft.Row(spacing=8, controls=[self.error_icon, self.footer_text, self.shutdown_cancel, self.footer_details]))
+        # Populate the initial view before sending a single complete page update.
+        self.render_navigation()
+        self.render_downloads()
         page.add(ft.Column(expand=True, spacing=0, controls=[
             self.header,
             ft.Container(padding=ft.Padding.symmetric(horizontal=28), content=self.navigation),
@@ -134,9 +139,22 @@ class VocaflopUI:
             self.content,
             self.footer,
         ]))
-        self.select_tab("Downloads")
         if self.settings.get("check_updates", True):
-            page.run_task(self.auto_check_updates)
+            page.run_task(self.deferred_startup_updates)
+
+    @property
+    def history(self):
+        # Open/migrate SQLite only when history or a download actually needs it.
+        with self._history_lock:
+            if self._history is None:
+                self._history = History()
+            return self._history
+
+    async def deferred_startup_updates(self):
+        # Let the desktop client finish its first paint before spawning tools.
+        await asyncio.sleep(5)
+        if self.settings.get("check_updates", True):
+            await self.auto_check_updates()
 
 
     def toggle_link_area(self, e=None):
@@ -1678,7 +1696,7 @@ class VocaflopUI:
         except Exception as ex:
             # Missing tools remain installable even when the check fails.
             try:
-                cli_exe()
+                await asyncio.to_thread(cli_exe)
             except RuntimeError:
                 self.pending_ytdlp = True
                 self.notice(f"yt-dlp unavailable: {ex}", error=True)

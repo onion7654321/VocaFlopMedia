@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.13.2
+- Build the initial Downloads view in a single page update.
+- Initialize the history database only when needed.
+- Defer automatic update checks until after startup and keep tool discovery off the UI event loop.
+
 ## 2.13.1
 - Updated application and installer icons for Windows, Linux and macOS.
 
